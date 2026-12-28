@@ -194,8 +194,25 @@ impl GLContext {
     }
 }
 
+/// macOS: ANGLE (Metal or Vulkan via MoltenVK) renders into a CAMetalLayer.
+/// SDL creates an NSView backed by that layer inside the window; the view
+/// lives as long as the window, so it is intentionally never destroyed.
+#[cfg(target_os = "macos")]
+fn native_windows_handle(window: &sdl2::video::Window) -> Result<*mut std::ffi::c_void, String> {
+    extern "C" {
+        fn SDL_Metal_CreateView(window: *mut sdl2_sys::SDL_Window) -> *mut std::ffi::c_void;
+        fn SDL_Metal_GetLayer(view: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+    let view = unsafe { SDL_Metal_CreateView(window.raw()) };
+    if view.is_null() { return Err(sdl2::get_error()); }
+    let layer = unsafe { SDL_Metal_GetLayer(view) };
+    if layer.is_null() { return Err("SDL returned no CAMetalLayer".into()); }
+    Ok(layer)
+}
+
 /// SDL2's public SDL_SysWMinfo ABI: version, subsystem and a 64-byte union.
 /// We only read the Win32 HWND from the union; SDL owns the window.
+#[cfg(not(target_os = "macos"))]
 fn native_windows_handle(window: &sdl2::video::Window) -> Result<*mut std::ffi::c_void, String> {
     #[repr(C)]
     struct NativeWindowInfo {

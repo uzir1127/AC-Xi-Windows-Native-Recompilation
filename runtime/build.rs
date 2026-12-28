@@ -80,6 +80,20 @@ pub fn main() {
         println!("cargo:rustc-link-lib=psapi");
     }
 
+    // macOS port: AVFoundation movie decoding and Mach/Metal telemetry with
+    // the same C ABI as the Windows Media Foundation / PDH versions.
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
+        let movie_source = package_root.join("src/frameworks/media_player/native/acxi_movie_mac.m");
+        let hardware_source = package_root.join("src/native/acxi_hardware_mac.m");
+        rerun_if_changed(&movie_source);
+        rerun_if_changed(&hardware_source);
+        cc::Build::new().file(&movie_source).flag("-fobjc-arc").warnings(true).compile("acxi_movie");
+        cc::Build::new().file(&hardware_source).flag("-fobjc-arc").warnings(true).compile("acxi_hardware");
+        for framework in ["AVFoundation", "CoreMedia", "CoreVideo", "Foundation", "Metal"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
+
     // ACXi native fork: Dynarmic is not linked. The AOT wrapper builds the
     // generated game translation independently; no Dynarmic submodule or
     // Boost headers are needed for this executable.

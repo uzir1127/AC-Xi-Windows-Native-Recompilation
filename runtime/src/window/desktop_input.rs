@@ -29,6 +29,10 @@ fn look_keys(keys:&HashMap<K,(bool,Instant)>)->Coords {
 /// accessibility/remote keyboards that supply no hardware scan code). Feed
 /// those messages through the same native bindings, leaving physical keys to
 /// SDL's normal keyboard processing.
+/// macOS: SDL's Cocoa keyboard path needs no compatibility hook.
+#[cfg(not(windows))]
+pub(super) unsafe fn install_keyboard_compat(_window:*mut sdl2_sys::SDL_Window) {}
+#[cfg(windows)]
 pub(super) unsafe fn install_keyboard_compat(window:*mut sdl2_sys::SDL_Window) {
     type Hook=unsafe extern "C" fn(*mut std::ffi::c_void,*mut std::ffi::c_void,u32,u64,i64);
     extern "C" {fn SDL_SetWindowsMessageHook(callback:Option<Hook>,userdata:*mut std::ffi::c_void);}

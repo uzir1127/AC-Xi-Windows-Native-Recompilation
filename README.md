@@ -23,6 +23,7 @@ gigabytes of free disk space.
 ## Build from source
 
 Follow [BUILDING.md](docs/BUILDING.md) to install the required Windows build tools.
+For a native Apple Silicon Mac build, see [BUILDING_MACOS.md](docs/BUILDING_MACOS.md).
 Then run these commands, replacing the example paths with your own. The build
 checks that your IPA is the supported version.
 

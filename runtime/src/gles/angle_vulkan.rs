@@ -29,15 +29,48 @@ const EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE: EglInt = 0x3450;
 const EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE: EglInt = 0x3209;
 const EGL_PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE: EglInt = 0x320a;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryExW(path: *const u16, file: Handle, flags: u32) -> Handle;
     fn GetProcAddress(module: Handle, name: *const c_char) -> *const c_void;
     fn FreeLibrary(module: Handle) -> i32;
 }
+#[cfg(not(windows))]
+extern "C" {
+    fn dlopen(path: *const c_char, flags: i32) -> Handle;
+    fn dlsym(module: Handle, name: *const c_char) -> *const c_void;
+    fn dlclose(module: Handle) -> i32;
+    fn dlerror() -> *const c_char;
+}
+#[cfg(not(windows))]
+unsafe fn GetProcAddress(module: Handle, name: *const c_char) -> *const c_void { dlsym(module, name) }
+#[cfg(not(windows))]
+unsafe fn FreeLibrary(module: Handle) -> i32 { dlclose(module) }
+
+#[cfg(windows)]
+const LIB_GLES: &str = "libGLESv2.dll";
+#[cfg(windows)]
+const LIB_EGL: &str = "libEGL.dll";
+#[cfg(not(windows))]
+const LIB_GLES: &str = "libGLESv2.dylib";
+#[cfg(not(windows))]
+const LIB_EGL: &str = "libEGL.dylib";
+/// macOS: Metal by default; ACXI_ANGLE_BACKEND=vulkan selects MoltenVK.
+const EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE: EglInt = 0x3489;
+fn angle_backend() -> (EglInt, &'static str) {
+    let vulkan = (EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, "Vulkan");
+    if cfg!(target_os = "macos") {
+        match std::env::var("ACXI_ANGLE_BACKEND").ok().as_deref() {
+            Some("vulkan") => vulkan,
+            _ => (EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, "Metal"),
+        }
+    } else { vulkan }
+}
 
 struct Library(Handle);
 impl Library {
+    #[cfg(windows)]
     fn open(path: &Path) -> Result<Self, String> {
         use std::os::windows::ffi::OsStrExt;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -46,6 +79,18 @@ impl Library {
         let module = unsafe { LoadLibraryExW(wide.as_ptr(), null_mut(), 0x8) };
         if module.is_null() {
             Err(format!("Could not load {}: {}", path.display(), std::io::Error::last_os_error()))
+        } else {
+            Ok(Self(module))
+        }
+    }
+    #[cfg(not(windows))]
+    fn open(path: &Path) -> Result<Self, String> {
+        let c = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        // RTLD_NOW | RTLD_LOCAL. libEGL finds libGLESv2 next to it via @rpath/@loader_path.
+        let module = unsafe { dlopen(c.as_ptr(), 0x2 | 0x4) };
+        if module.is_null() {
+            let why = unsafe { CStr::from_ptr(dlerror()) }.to_string_lossy().into_owned();
+            Err(format!("Could not load {}: {why}", path.display()))
         } else {
             Ok(Self(module))
         }
@@ -137,8 +182,8 @@ impl AngleVulkanDisplay {
             std::env::current_exe().expect("No executable path").parent().unwrap().to_path_buf()
         });
         let folder = folder.canonicalize().map_err(|err| format!("ANGLE directory {}: {err}", folder.display()))?;
-        let gles = Library::open(&folder.join("libGLESv2.dll"))?;
-        let egl = Library::open(&folder.join("libEGL.dll"))?;
+        let gles = Library::open(&folder.join(LIB_GLES))?;
+        let egl = Library::open(&folder.join(LIB_EGL))?;
         // These signatures are the EGL 1.4 ABI from Khronos' egl.h.
         macro_rules! load {
             ($name:literal, $ty:ty) => {
@@ -178,7 +223,8 @@ impl AngleVulkanDisplay {
             _egl: egl,
             _gles: gles,
         };
-        let attrs = [EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE,
+        let (backend, backend_name) = angle_backend();
+        let attrs = [EGL_PLATFORM_ANGLE_TYPE_ANGLE, backend,
             EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE, EGL_NONE];
         let display = unsafe { get_platform(EGL_PLATFORM_ANGLE_ANGLE, null_mut(), attrs.as_ptr()) };
         if display.is_null() { return Err(api.error("Selecting hardware Vulkan")); }
@@ -204,7 +250,7 @@ impl AngleVulkanDisplay {
             unsafe { (api.terminate)(display); }
             return Err(error);
         }
-        log!("ACXi renderer: ANGLE hardware Vulkan, EGL {}.{} (no backend fallback)", major, minor);
+        log!("ACXi renderer: ANGLE hardware {}, EGL {}.{} (no backend fallback)", backend_name, major, minor);
         let capture = std::env::var_os("ACXI_CAPTURE_BMP").map(|path| {
             let frame = std::env::var("ACXI_CAPTURE_FRAME").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
             (frame, PathBuf::from(path))
@@ -253,7 +299,8 @@ impl AngleVulkanDisplay {
             let ext = unsafe { get_string(0x1f03) };
             if !ext.is_null() { log!("Profiling GLES extensions: {}", unsafe {CStr::from_ptr(ext)}.to_string_lossy()); }
         }
-        if !renderer.contains("Vulkan") || renderer.contains("SwiftShader") || renderer.contains("llvmpipe") {
+        let hardware_api = renderer.contains("Vulkan") || (cfg!(target_os = "macos") && renderer.contains("Metal"));
+        if !hardware_api || renderer.contains("SwiftShader") || renderer.contains("llvmpipe") {
             return Err(format!("Refusing a non-hardware-Vulkan renderer: {renderer}"));
         }
         log!("Verified Vulkan adapter: {}", renderer);

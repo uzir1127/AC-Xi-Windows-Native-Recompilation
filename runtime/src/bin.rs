@@ -49,7 +49,16 @@ fn main() -> Result<(), String> {
         let folder=executable.parent().ok_or("Cannot locate the native executable directory")?;
         let app=folder.join("game/ACE-Xi.app");
         if app.is_dir() {
-            std::env::set_current_dir(folder).map_err(|e|e.to_string())?;
+            // macOS .app: settings, log and saves live in Application Support
+            // (same folder paths::user_data_base_path uses), not in the bundle.
+            let mut data=folder.to_path_buf();
+            if cfg!(target_os="macos")&&folder.ends_with("Contents/MacOS") {
+                if let Some(home)=std::env::var_os("HOME") {
+                    data=Path::new(&home).join("Library/Application Support/AceCombatXi");
+                    std::fs::create_dir_all(&data).map_err(|e|e.to_string())?;
+                }
+            }
+            std::env::set_current_dir(&data).map_err(|e|e.to_string())?;
             args.push(app.to_string_lossy().into_owned());
         }
     }

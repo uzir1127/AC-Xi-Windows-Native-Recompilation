@@ -128,7 +128,7 @@ pub fn user_data_base_path() -> Cow<'static, Path> {
         // a standard location.
         if get_macos_bundled_resources_path().is_some() {
             return Cow::from(PathBuf::from(
-                sdl2::filesystem::pref_path("touchhle.org", "touchHLE").unwrap(),
+                sdl2::filesystem::pref_path("", "AceCombatXi").unwrap(),
             ));
         }
         Cow::from(Path::new("."))
